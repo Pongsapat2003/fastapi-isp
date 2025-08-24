@@ -1,38 +1,84 @@
-from fastapi import APIRouter 
-from pydantic import BaseModel 
-router = APIRouter( 
-    prefix="/book", 
-    tags=["Book"], 
-    responses={404: {"message": "Not found"}} 
-) 
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel
+import pymysql
+import os
 
-book_db = [ 
-{ "title":"The C Programming", "price": 720 }, 
-{ "title":"Learn Python the Hard Way", "price": 870 }, 
-{ "title":"JavaScript: The Definitive Guide", "price": 1369 }, 
-{ "title":"Python for Data Analysis", "price": 1394 }, 
-{ "title":"Clean Code", "price": 1500 }, ] 
+router = APIRouter(
+    prefix="/book",
+    tags=["Book"],
+    responses={404: {"message": "Not found"}}
+)
 
-class Book(BaseModel): 
-    title: str 
-    price: float 
+# เชื่อมต่อ MySQL ด้วยค่าจาก .env
+def get_connection():
+    return pymysql.connect(
+        host=os.getenv("DB_HOST", "localhost"),
+        user=os.getenv("DB_USER", "root"),
+        password=os.getenv("DB_PASSWORD", ""),
+        database=os.getenv("DB_NAME", ""),
+        port=int(os.getenv("DB_PORT", 3306)),
+        cursorclass=pymysql.cursors.DictCursor
+    )
 
-@router.get("/") 
-async def get_books(): 
-    return book_db 
-@router.get("/{book_id}") 
-async def get_book(book_id: int): 
-    return book_db[book_id-1] 
-@router.post("") 
-async def create_book(book: Book): 
-    book_db.append(book.dict()) 
-    return book_db[-1] 
-@router.put("/{book_id}") 
-async def edit_book(book_id: int, book: Book): 
-    result = book.dict() 
-    book_db[book_id-1].update(result) 
-    return result 
-@router.delete("/{book_id}") 
-async def delete_book(book_id: int): 
-    book = book_db.pop(book_id-1) 
-    return book 
+class Book(BaseModel):
+    title: str
+    price: float
+
+@router.get("/")
+async def get_books():
+    with get_connection() as conn:
+        with conn.cursor() as cursor:
+            cursor.execute("SELECT * FROM book_db")
+            books = cursor.fetchall()
+    return books
+
+@router.get("/{book_id}")
+async def get_book(book_id: int):
+    with get_connection() as conn:
+        with conn.cursor() as cursor:
+            cursor.execute("SELECT * FROM book_db WHERE id=%s", (book_id,))
+            book = cursor.fetchone()
+            if not book:
+                raise HTTPException(status_code=404, detail="Book not found")
+    return book
+
+@router.post("")
+async def create_book(book: Book):
+    with get_connection() as conn:
+        with conn.cursor() as cursor:
+            cursor.execute(
+                "INSERT INTO book_db (title, price) VALUES (%s, %s)",
+                (book.title, book.price)
+            )
+            conn.commit()
+            book_id = cursor.lastrowid
+            cursor.execute("SELECT * FROM book_db WHERE id=%s", (book_id,))
+            new_book = cursor.fetchone()
+    return new_book
+
+@router.put("/{book_id}")
+async def edit_book(book_id: int, book: Book):
+    with get_connection() as conn:
+        with conn.cursor() as cursor:
+            cursor.execute(
+                "UPDATE book_db SET title=%s, price=%s WHERE id=%s",
+                (book.title, book.price, book_id)
+            )
+            conn.commit()
+            cursor.execute("SELECT * FROM book_db WHERE id=%s", (book_id,))
+            updated_book = cursor.fetchone()
+            if not updated_book:
+                raise HTTPException(status_code=404, detail="Book not found")
+    return updated_book
+
+@router.delete("/{book_id}")
+async def delete_book(book_id: int):
+    with get_connection() as conn:
+        with conn.cursor() as cursor:
+            cursor.execute("SELECT * FROM book_db WHERE id=%s", (book_id,))
+            book = cursor.fetchone()
+            if not book:
+                raise HTTPException(status_code=404, detail="Book not found")
+            cursor.execute("DELETE FROM book_db WHERE id=%s", (book_id,))
+            conn.commit()
+    return book
